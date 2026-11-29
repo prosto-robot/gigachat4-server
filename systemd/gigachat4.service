@@ -1,0 +1,42 @@
+[Unit]
+Description=GigaChat 4 37B-A4B (llama.cpp, OpenAI-compatible API)
+Documentation=https://github.com/prosto-robot/gigachat4-server
+After=network-online.target
+Wants=network-online.target
+# Only one model can hold the GPU at a time. If another inference service is
+# enabled on this box, name it in Conflicts= so systemd refuses to start both:
+# Conflicts=<other-inference-service>.service
+
+[Service]
+Type=simple
+# Create this user first:  install.sh does it for you.
+User=gigachat
+Group=gigachat
+
+# Where the repo is checked out and where .env lives.
+WorkingDirectory=/opt/gigachat4
+Environment=GIGACHAT_ENV=/opt/gigachat4/.env
+
+ExecStart=/usr/bin/bash /opt/gigachat4/scripts/04-run.sh
+
+Restart=on-failure
+RestartSec=15
+# Loading 21 GiB of weights from a DRAM-less NVMe takes a couple of minutes.
+TimeoutStartSec=900
+TimeoutStopSec=60
+
+# --- hardening -------------------------------------------------------------
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/var/log/gigachat4
+# The model file is read-only at runtime; uncomment once the path is final:
+# ReadOnlyPaths=/opt/models
+
+# Keep journald from drowning in per-token logs.
+StandardOutput=append:/var/log/gigachat4/server.log
+StandardError=inherit
+
+[Install]
+WantedBy=multi-user.target
