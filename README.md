@@ -54,9 +54,14 @@ cp .env.example .env                   # then edit: HOST, PORT, API_KEY, N_CPU_M
      ./scripts/04-run.sh               # http://127.0.0.1:8080/v1
      ./scripts/05-bench.sh             # smoke test + tok/s
 sudo ./install.sh                      # systemd unit, auto-start on boot
+# undo everything except the weights:
+sudo ./uninstall.sh                    # --purge-model also deletes the GGUF
 ```
 
-Or `make deps build model run bench`.
+Or `make deps build model run bench`, and `make uninstall` to reverse it.
+
+See [Removal](#removal) before you run the uninstaller - it keeps the 23 GB
+weights and backs up the API key unless you ask it not to.
 
 ---
 
@@ -72,6 +77,7 @@ gigachat4-server/
 ├── .gitignore                    weights, .env, build trees
 ├── Makefile                      deps / build / model / run / bench / scan / lint
 ├── install.sh                    systemd install (creates a service user)
+├── uninstall.sh                  the mirror image: service, dirs, containers
 ├── Dockerfile                    multi-stage CUDA build, pinned PR commit
 ├── entrypoint.sh                 env -> llama.cpp flags (container entrypoint)
 ├── docker-compose.yaml           GPU reservation, read-only model mount, ports
@@ -169,6 +175,49 @@ small `max_tokens` budget is spent on `reasoning_content` and the visible
 | 24 GB card | `N_CPU_MOE=33`, short context |
 | Maximum quality, 48 GB card | `MODEL_QUANT=Q8_0` |
 | Expose to the LAN | `HOST_BIND=0.0.0.0` **and** a real `API_KEY` |
+
+---
+
+## Removal
+
+`uninstall.sh` is the mirror image of `install.sh`. It removes the unit, the
+installed tree, the log directory, the service user, the `gigachat4` container
+and the container image — and nothing else.
+
+```bash
+sudo ./uninstall.sh                  # ask once, then remove
+sudo ./uninstall.sh -y               # no prompt
+./uninstall.sh --dry-run             # print the plan, change nothing
+sudo ./uninstall.sh --purge-model    # also delete the ~23 GB weights
+```
+
+What it deliberately keeps by default:
+
+- **the GGUF weights** (`MODEL_DIR`, ~23 GB) — expensive to re-download;
+- **the API key** — copied to `/root/gigachat4-env-backup.<timestamp>` (mode
+  600) before the directory is deleted, and printed once;
+- **the image** if you pass `--keep-image`;
+- **the user** if you pass `--keep-user`;
+- **$LOG_DIR** if you pass `--keep-logs`.
+
+Safety rails, because a typo here is destructive:
+
+- refuses `/`, `/opt`, `/usr`, `/var`, `/home`, `/etc`, `/boot` and your own `$HOME`;
+- refuses a directory that looks like a git checkout (`--force-dir` to override);
+- refuses a directory that does not contain this project's scripts;
+- refuses `--purge-model` on a directory with no `.gguf` files;
+- refuses `userdel` if the account does not look like the system account
+  `install.sh` created (non-system uid, real shell, different home) —
+  `--force-user` to override;
+- aborts instead of hanging when there is no TTY for the confirmation prompt;
+- without root, the privileged steps are skipped and reported, so a rootless
+  container/image cleanup still works (`--container-only`).
+
+Partial scopes: `--system-only` (unit, dirs, user) and `--container-only`
+(container, image, quadlet). `--prune-cache` additionally runs
+`podman system prune`, which affects build layers of other images too.
+
+It is idempotent: a second run reports "already gone" instead of failing.
 
 ---
 

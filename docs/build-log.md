@@ -180,3 +180,28 @@ blocked for a non-root user. The container path avoids this entirely
   container build is the verified path.
 * Throughput numbers are for one stream on a 16 GB card with experts in RAM;
   they are not comparable to the 8x H100 figures in `docs/benchmarks.md`.
+
+### 15. `uninstall.sh` — new (this request)
+
+`install.sh` created `/opt/gigachat4`, `/var/log/gigachat4`, the system account
+`gigachat` (uid 962, `/usr/sbin/nologin`) and `/etc/systemd/system/gigachat4.service`
+(enabled, inactive). Without an uninstaller those artefacts stay forever.
+`uninstall.sh` is the mirror image, and covers the container path too.
+
+Tested on fedora (`test-uninstall.sh`): **15/15 PASS**, no root and no
+destructive step outside a throwaway prefix.
+
+Real behaviour observed:
+- `./uninstall.sh --container-only -y` as a non-root user: container and image
+  removed (`Untagged ... Deleted ae54463c2fd5`), GPU dropped back to 15 MiB.
+- `./uninstall.sh -y` as non-root: container side completed, privileged parts
+  skipped and reported:
+  `gigachat4.service (needs root)`, `/opt/gigachat4 and /var/log/gigachat4
+  (needs root)`, `user gigachat (needs root)`.
+- Without a TTY the confirmation prompt aborts instead of hanging (found by
+  the test: `read -r -p` blocked forever under `ssh ... | tail`).
+
+Guards verified: `/`, `/opt`, `/usr`, `/var`, `/home`, `/etc`, `/boot`, own
+`$HOME`; git checkouts; directories without this project's scripts;
+`--purge-model` on a directory with no `.gguf`; `userdel` on an account that
+does not look like the one `install.sh` created; unknown options.

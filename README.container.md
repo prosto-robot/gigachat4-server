@@ -128,7 +128,22 @@ systemctl --user start gigachat4
 Set `HOST_BIND=0.0.0.0` **and** `API_KEY` if anything outside the host should
 reach it.
 
-## 9. Why the image is built this way
+## 9. Removing the container setup
+
+The same `uninstall.sh` covers this path (it also removes the quadlet, the
+container and the image). Non-root cleanup of just the container side:
+
+```bash
+./uninstall.sh --container-only              # container + image + quadlet
+./uninstall.sh --container-only --dry-run    # print the plan first
+sudo ./uninstall.sh                          # also the bare-metal leftovers
+```
+
+The weights under `MODEL_DIR` are kept unless you add `--purge-model`, and the
+API key in `.env` is backed up to `$HOME` (or `/root`) before anything is
+deleted.
+
+## 10. Why the image is built this way
 
 * **Pinned llama.cpp commit** (`0541e50e2f...`, PR #32767). GigaChat4 support is
   not in any llama.cpp release yet. Do not rebase onto master: upstream changed
