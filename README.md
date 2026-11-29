@@ -7,15 +7,41 @@ workstation GPU.
 The `gigachat4` architecture is **not in mainline llama.cpp yet** - support
 lives in [pull request #32767](https://github.com/ggml-org/llama.cpp/pull/32767).
 This repo pins the exact commit the model card was benchmarked against, checks
-that the built binary really contains the support, and gives you a systemd unit
-plus a secret scanner.
+that the built binary really contains the support, and gives you either a
+systemd unit (bare metal) or a container image with a compose file and a
+rootless-Podman quadlet.
 
-**Target hardware:** one 32 GB GPU (RTX 5090 class). Everything else is
-documented in [`docs/hardware.md`](docs/hardware.md).
+**Target hardware:** one 32 GB GPU (RTX 5090 class) for full offload; a 16 GB
+card works with the experts in system RAM, see
+[`docs/hardware.md`](docs/hardware.md).
 
 ---
 
-## TL;DR
+## TL;DR - container path (recommended, no sudo)
+
+```bash
+git clone https://github.com/prosto-robot/gigachat4-server.git
+cd gigachat4-server
+
+# 1. weights on the host (23.3 GB, one-off)
+export PATH="$HOME/.local/bin:$PATH"
+mkdir -p ~/workspace/models/gigachat4
+hf download ai-sage/GigaChat4-37B-A4B-GGUF \
+  --include "GigaChat4-37B-A4B-Q4_K_M/*.gguf" \
+  --local-dir ~/workspace/models/gigachat4
+
+# 2. config + build
+cp .env.container.example .env        # set MODEL_DIR to the host path above
+podman build --format docker -t gigachat4-llamacpp:latest .
+
+# 3. run + verify
+HOST_PORT=8080 ./run-container.sh
+./test-container.sh
+```
+
+Full container instructions: [`README.container.md`](README.container.md).
+
+## TL;DR - bare-metal path (needs sudo)
 
 ```bash
 git clone https://github.com/prosto-robot/gigachat4-server.git
@@ -24,7 +50,7 @@ cd gigachat4-server
 sudo ./scripts/01-install-deps.sh      # toolchain + CUDA toolkit + hf CLI
      ./scripts/02-build-llama.sh       # llama.cpp @ PR #32767, verified
      ./scripts/03-download-model.sh    # 23.3 GB Q4_K_M
-cp .env.example .env                   # then edit: HOST, PORT, API_KEY
+cp .env.example .env                   # then edit: HOST, PORT, API_KEY, N_CPU_MOE
      ./scripts/04-run.sh               # http://127.0.0.1:8080/v1
      ./scripts/05-bench.sh             # smoke test + tok/s
 sudo ./install.sh                      # systemd unit, auto-start on boot
@@ -39,24 +65,34 @@ Or `make deps build model run bench`.
 ```
 gigachat4-server/
 ├── README.md
+├── README.container.md           container build/run instructions + troubleshooting
 ├── LICENSE                       MIT - covers these scripts only
-├── .env.example                  every knob, documented
+├── .env.example                  bare-metal knobs, documented
+├── .env.container.example        container knobs, documented
 ├── .gitignore                    weights, .env, build trees
 ├── Makefile                      deps / build / model / run / bench / scan / lint
 ├── install.sh                    systemd install (creates a service user)
+├── Dockerfile                    multi-stage CUDA build, pinned PR commit
+├── entrypoint.sh                 env -> llama.cpp flags (container entrypoint)
+├── docker-compose.yaml           GPU reservation, read-only model mount, ports
+├── run-container.sh              plain podman/docker equivalent of the compose run
+├── test-container.sh             acceptance tests against the live server
 ├── scripts/
 │   ├── lib.sh                    shared helpers
 │   ├── 01-install-deps.sh        apt/dnf packages, CUDA toolkit, hf CLI
 │   ├── 02-build-llama.sh         fetch PR #32767, build CUDA, verify arch
 │   ├── 03-download-model.sh      GGUF download with a disk-space preflight
 │   ├── 04-run.sh                 assemble flags from .env, exec llama-server
-│   └── 05-bench.sh               Russian + tool-call smoke test, llama-bench
+│   ├── 05-bench.sh               Russian + tool-call smoke test, llama-bench
+│   └── sweep-vram.sh             measured N_CPU_MOE / CTX VRAM boundary table
 ├── systemd/
-│   └── gigachat4.service         hardened unit
+│   ├── gigachat4.service         hardened unit (bare metal)
+│   └── gigachat4.container       rootless Podman quadlet (container path)
 ├── docs/
-│   ├── hardware.md               quant table, KV math, bandwidth ceilings
+│   ├── hardware.md               quant table, KV math, 16 GB boundary, ceilings
 │   ├── benchmarks.md             upstream numbers + how to read them
 │   ├── troubleshooting.md        the failure modes and their fixes
+│   ├── build-log.md              what was actually built/verified, and every error
 │   └── license.md                three different licences, do not mix them up
 └── tools/
     └── secret-scan.sh            pre-push check for tokens and private paths
@@ -115,18 +151,24 @@ print(r.choices[0].message.content)
 Tool calling and structured output work through `--jinja`, which the run script
 always passes.
 
+**Reasoning mode caveat:** GigaChat 4 answers in reasoning mode by default, so a
+small `max_tokens` budget is spent on `reasoning_content` and the visible
+`content` can come back empty. Either give real headroom or send
+`"chat_template_kwargs": {"enable_thinking": false}` for instant answers.
+
 ---
 
 ## Tuning cheat-sheet
 
 | Goal | Change in `.env` |
 |---|---|
-| Single interactive user, max speed | `MTP=on`, `PARALLEL=1` |
-| Shared endpoint, many concurrent | `MTP=off`, `PARALLEL=4`, `CTX=65536` |
-| Long-document QA | `CTX=262144`, keep `-ctk/-ctv q8_0` |
-| GPU too small | `NGL=20`, `N_CPU_MOE=33` (experts to RAM) |
+| Single interactive user, max speed | `MTP=on`, `NP=1` |
+| Shared endpoint, many concurrent | `SPEC_TYPE=none`, `NP=4`, `CTX=65536` |
+| Long-document QA | `CTX=262144`, keep KV `q8_0` |
+| **16 GB card** (RTX 5070 Ti etc.) | `N_CPU_MOE=16`, `CTX=16384` (measured boundary) |
+| 24 GB card | `N_CPU_MOE=33`, short context |
 | Maximum quality, 48 GB card | `MODEL_QUANT=Q8_0` |
-| Expose to the LAN | `HOST=0.0.0.0` **and** a real `API_KEY` |
+| Expose to the LAN | `HOST_BIND=0.0.0.0` **and** a real `API_KEY` |
 
 ---
 
@@ -138,8 +180,8 @@ always passes.
 - `tools/secret-scan.sh` greps the tree (or the staged diff) for GitHub/OpenAI/
   AWS/HF token shapes, private keys, home directories, LAN addresses, MAC
   addresses and serial numbers. **Run `make scan` before every push.**
-- The systemd unit runs as a dedicated system user with `NoNewPrivileges`,
-  `PrivateTmp` and `ProtectSystem=full`.
+- The bare-metal systemd unit runs as a dedicated system user with
+  `NoNewPrivileges`, `PrivateTmp` and `ProtectSystem=full`.
 - Default bind is `127.0.0.1`. The run script warns loudly if you bind to a
   routable address without a key.
 
@@ -148,15 +190,19 @@ always passes.
 ## Known limitations
 
 1. **Unmerged engine code.** The pinned commit is a PR, not a release. It can
-   change; re-verify after any llama.cpp update.
+   change; re-verify after any llama.cpp update. Do not rebase onto master -
+   the MTP path breaks there.
 2. **No vision.** GigaChat 4 37B is text-only. It does not replace a
    vision-capable model in a mixed fleet.
 3. **Licence.** The 37B weights are non-commercial. Fine for a personal lab,
    not for a product. See [`docs/license.md`](docs/license.md).
 4. **Benchmarks are vendor-reported.** No independent reproduction existed at
-   the time of writing.
+   the time of writing. The 16 GB figures in `docs/hardware.md` are our own
+   measurements.
 5. **One model per GPU.** If you run several inference services on one card,
    they must take turns.
+6. **16 GB cards are slow.** Experts in RAM means decode is limited by system
+   memory bandwidth: ~70 tok/s one stream, not the 5090 numbers.
 
 ---
 

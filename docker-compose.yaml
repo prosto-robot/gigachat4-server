@@ -1,0 +1,71 @@
+services:
+  gigachat4:
+    build:
+      context: .
+      args:
+        CUDA_VERSION: "${CUDA_VERSION:-13.1.0}"
+        BASE_OS: "${BASE_OS:-ubuntu24.04}"
+        # Blackwell consumer (RTX 50xx = compute capability 12.0).
+        # "native" only works if the target GPU is attached at build time.
+        CUDA_ARCH: "${CUDA_ARCH:-120}"
+        BUILD_PARALLEL: "${BUILD_PARALLEL:-8}"
+    image: gigachat4-llamacpp:latest
+    container_name: gigachat4
+    restart: unless-stopped
+
+    # The model stays on the host; only the engine is in the image.
+    volumes:
+      - "${MODEL_DIR:?set MODEL_DIR in .env}:/models:ro"
+
+    ports:
+      - "${HOST_BIND:-127.0.0.1}:${HOST_PORT:-8080}:${PORT:-8080}"
+
+    # Every knob is interpolated, NOT read via env_file: that way a value set in
+    # .env and a one-off shell override (KV_CACHE_TYPE=q4_0 docker compose up -d)
+    # both work. env_file would only feed the container and ignore the shell.
+    environment:
+      # inside the container the bind mount is always /models
+      MODEL_DIR: /models
+      MODEL_FILE: "${MODEL_FILE:?set MODEL_FILE in .env}"
+      MODEL_ALIAS: "${MODEL_ALIAS:-gigachat4}"
+
+      HOST: 0.0.0.0
+      PORT: "${PORT:-8080}"
+      API_KEY: "${API_KEY:-}"
+
+      CTX: "${CTX:-16384}"
+      NP: "${NP:-1}"
+      CTX_TOTAL: "${CTX_TOTAL:-}"
+
+      NGL: "${NGL:-99}"
+      # 21.66 GiB of Q4_K_M weights do not fit in a 16 GB card, so the routed
+      # experts are kept in system RAM. 16 = the measured boundary on an
+      # RTX 5070 Ti (13639 MiB used); 12 hits CUDA OOM.
+      N_CPU_MOE: "${N_CPU_MOE:-16}"
+      FLASH_ATTN: "${FLASH_ATTN:-on}"
+      SPLIT_MODE: "${SPLIT_MODE:-layer}"
+
+      KV_CACHE_TYPE: "${KV_CACHE_TYPE:-q8_0}"
+      SPEC_TYPE: "${SPEC_TYPE:-draft-mtp}"
+      SPEC_DRAFT_N_MAX: "${SPEC_DRAFT_N_MAX:-3}"
+
+      REASONING_FORMAT: "${REASONING_FORMAT:-deepseek}"
+      WEBUI: "${WEBUI:-off}"
+      EXTRA_ARGS: "${EXTRA_ARGS:-}"
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+    # Mapping 23 GB of weights from a cold page cache takes a while
+    shm_size: 2g
+    init: true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

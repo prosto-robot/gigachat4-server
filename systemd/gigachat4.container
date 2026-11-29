@@ -1,0 +1,46 @@
+[Unit]
+Description=GigaChat 4 37B-A4B (llama.cpp container, OpenAI-compatible API)
+Documentation=https://github.com/prosto-robot/gigachat4-server
+# Only one model fits on the GPU at a time. If another inference service is
+# enabled on this host, add it here so systemd refuses to start both:
+# Conflicts=strata-model.service
+
+[Container]
+Image=localhost/gigachat4-llamacpp:latest
+ContainerName=gigachat4
+
+# The weights live on the host, read-only.
+Volume=%h/workspace/models/gigachat4:/models:ro,Z
+
+PublishPort=127.0.0.1:8080:8080
+
+# GPU: needs the NVIDIA container toolkit / CDI spec on the host
+AddDevice=nvidia.com/gpu=all
+
+Environment=MODEL_DIR=/models
+Environment=MODEL_FILE=GigaChat4-37B-A4B-Q4_K_M/GigaChat4-37B-A4B-Q4_K_M.gguf
+Environment=MODEL_ALIAS=gigachat4
+Environment=HOST=0.0.0.0
+Environment=PORT=8080
+Environment=CTX=16384
+Environment=NP=1
+Environment=NGL=99
+# 16 GB card: experts must stay in system RAM (see docs/hardware.md)
+Environment=N_CPU_MOE=16
+Environment=KV_CACHE_TYPE=q8_0
+Environment=FLASH_ATTN=on
+Environment=SPEC_TYPE=draft-mtp
+Environment=SPEC_DRAFT_N_MAX=3
+Environment=REASONING_FORMAT=deepseek
+Environment=WEBUI=off
+# Environment=API_KEY=...   # put the real key in a chmod 600 env file instead
+
+[Service]
+# Loading 21.66 GiB of weights from disk takes a few seconds, plus CUDA init.
+TimeoutStartSec=900
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=default.target

@@ -47,7 +47,8 @@ Add ~48 MiB per slot for the linear-attention state (fp32, illustrative).
 **Caveat:** these are arithmetic from `config.json`, not measurements. Trust the
 `KV buffer` line in the server's startup log over this table. If a build stores
 expanded per-head keys instead of the compressed latent, the numbers are roughly
-5x larger.
+5x larger. Measured on an RTX 5070 Ti the table held: a 16384 context added only
+a few hundred MiB on top of the weights.
 
 ## Full memory budget on a 32 GB GPU
 
@@ -68,11 +69,29 @@ So on a 32 GB card: comfortable at 32K-256K, tight at 1M.
 
 | GPU | Verdict | Settings |
 |---|---|---|
-| 16 GB (e.g. RTX 5070 Ti) | does not fit in VRAM | `--n-cpu-moe` to keep experts in RAM; expect well under 20 tok/s |
+| 16 GB (e.g. RTX 5070 Ti) | does not fit in VRAM; experts must go to RAM | `NGL=99`, `N_CPU_MOE=16`, ctx up to ~64K; expect 50-75 tok/s |
 | 24 GB (3090/4090) | fits with offload | `--n-cpu-moe 33`, short context |
-| **32 GB (5090)** | **the sweet spot** | `-ngl 99`, 128K-256K context |
+| **32 GB (5090)** | **the sweet spot** | `-ngl 99`, `N_CPU_MOE=0`, 128K-256K context |
 | 48 GB (RTX A6000 / 6000 Ada) | room for Q6_K or Q8_0 | `-ngl 99`, 256K+ |
 | 80 GB (H100/A100) | Q8_0 + full context | use vLLM/SGLang instead for throughput |
+
+### Measured 16 GB boundary
+
+This page previously said only "does not fit". Measured on RTX 5070 Ti
+(16303 MiB, driver 615.71.09), Q4_K_M, `-ngl 99 -fa on -ctk q8_0 -ctv q8_0`:
+
+| N_CPU_MOE | CTX | VRAM used | decode |
+|---|---|---|---|
+| 24 | 16384 | 8595 MiB | 53 tok/s |
+| 20 | 16384 | 11117 MiB | 53 tok/s |
+| **16** | **16384** | **13639 MiB** | **70-74 tok/s** |
+| 12 | 16384 | CUDA OOM | - |
+| 8 | 16384 | CUDA OOM | - |
+| 16 | 32768 | 13819 MiB | 64 tok/s |
+| 16 | 65536 | 14179 MiB | 73 tok/s |
+
+Reproduce with `scripts/sweep-vram.sh`. Full offload on this card fails with
+`allocating 21993.85 MiB on device 0: cudaMalloc failed: out of memory`.
 
 ## CPU-only
 
@@ -95,7 +114,8 @@ active bytes ~= active_params * bits_per_weight / 8   # 4e9 * 5.03 / 8 ~= 2.5 GB
 | RTX 5090 GDDR7 | 1792 GB/s | ~200-350 tok/s |
 | H100 HBM3 | 3350 GB/s | ~400+ tok/s |
 
-Treat these as upper bounds. Measure with `make bench`.
+Treat these as upper bounds. Measure with `make bench` or
+`scripts/test-container.sh`.
 
 ## Disk
 
@@ -103,3 +123,7 @@ The weights are 23.3 GB and the llama.cpp CUDA build tree is another ~3-5 GB.
 Plan for **30 GB free**, plus room for the Hugging Face cache if you do not use
 `--local-dir` cleanup. On a small NVMe, point `MODEL_DIR` at the biggest
 filesystem before running `03-download-model.sh`.
+
+In the container path the runtime image is small (2.48 GB for the verified
+CUDA 13.1.0 build), but the build cache keeps the devel image and object layers
+around until `podman system prune`.

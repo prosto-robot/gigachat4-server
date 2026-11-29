@@ -52,11 +52,20 @@ case "$ID $ID_LIKE" in
     fi
     ;;
   *fedora*|*rhel*|*centos*)
-    dnf install -y gcc gcc-c++ make cmake git curl libcurl-devel libomp-devel pkgconf-python3 python3 python3-pip
+    # NOTE: `pkgconf-python3` does not exist on Fedora (verified: rpm -q
+    # --whatprovides pkgconf-python3 -> "no package provides pkgconf-python3").
+    # The correct providers are pkgconf / pkgconf-pkg-config. Same for the
+    # Debian side: pkg-config is fine.
+    dnf install -y gcc gcc-c++ make cmake git curl libcurl-devel libomp-devel \
+                   pkgconf pkgconf-pkg-config python3 python3-pip
     if [[ $WANT_CPU -eq 0 ]]; then
       dnf install -y nvtop 2>/dev/null || true
-      warn "on Fedora install the CUDA toolkit from RPM Fusion or NVIDIA's repo,"
-      warn "e.g. 'sudo dnf install cuda-toolkit-13-1' after enabling the NVIDIA repo."
+      # The toolkit may already be present (e.g. /usr/local/cuda-13.4). Only
+      # point at a repo when nvcc is genuinely missing.
+      if ! command -v nvcc >/dev/null 2>&1 && ! compgen -G '/usr/local/cuda*/bin/nvcc' >/dev/null; then
+        warn "nvcc not found. On Fedora install the CUDA toolkit from RPM Fusion"
+        warn "or NVIDIA's repo, e.g. 'sudo dnf install cuda-toolkit-13-1'."
+      fi
     fi
     ;;
   *)

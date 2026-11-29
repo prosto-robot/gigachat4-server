@@ -22,10 +22,11 @@ if [[ "${1:-}" == "--cpu" ]]; then
   BUILD_DIR="$LLAMA_DIR/build-cpu"
   log "CPU-only build"
 else
-  # The CUDA toolkit package installs nvcc under /usr/local/cuda-* but does not
-  # put it on PATH. Find it.
+  # The CUDA toolkit installs nvcc under /usr/local/cuda-* but does not put it
+  # on PATH. Probe every /usr/local/cuda* directory instead of a hard-coded
+  # list - a host with 13.4 would otherwise be missed.
   if ! command -v nvcc >/dev/null 2>&1; then
-    for c in /usr/local/cuda /usr/local/cuda-13.1 /usr/local/cuda-13.0 /usr/local/cuda-12.8 /usr/local/cuda-12.6; do
+    for c in /usr/local/cuda /usr/local/cuda-*; do
       if [[ -x "$c/bin/nvcc" ]]; then
         export PATH="$c/bin:$PATH"
         export CUDAHOME="$c"
